@@ -7,11 +7,8 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(
-                colors: [Color(red: 0.05, green: 0.04, blue: 0.08), Color(red: 0.13, green: 0.07, blue: 0.05)],
-                startPoint: .top, endPoint: .bottom
-            )
-            .ignoresSafeArea()
+            Color(red: 0.07, green: 0.06, blue: 0.05)
+                .ignoresSafeArea()
 
             switch screen {
             case .menu:
@@ -35,41 +32,82 @@ struct MenuView: View {
     @ObservedObject var gameCenter: GameCenterManager
     var onStart: () -> Void
 
+    private let parchment = Color(red: 0.91, green: 0.85, blue: 0.70)
+    private let ink = Color(red: 0.10, green: 0.08, blue: 0.06)
+    private let blood = Color(red: 0.55, green: 0.10, blue: 0.08)
+
     var body: some View {
-        VStack(spacing: 28) {
-            Spacer()
-            Image(systemName: "figure.strengthtraining.traditional")
-                .font(.system(size: 64))
-                .foregroundStyle(.orange)
-            VStack(spacing: 8) {
-                Text("FIRST LAUNCH")
-                    .font(.system(size: 40, weight: .black, design: .serif))
-                    .foregroundStyle(.white)
-                Text("Magic and Muscles")
-                    .font(.title3.italic())
-                    .foregroundStyle(.orange)
-                Text("Chaque sort épuise le corps.\nChaque mort te rend ta mémoire.")
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.65))
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 6)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Nº 001")
+                    .font(.system(.caption, design: .monospaced).bold())
+                Spacer()
+                Text("PREMIER LANCEMENT")
+                    .font(.system(.caption, design: .monospaced))
             }
+            .foregroundStyle(parchment.opacity(0.55))
+            .padding(.bottom, 10)
+
+            Rectangle().fill(parchment.opacity(0.35)).frame(height: 1)
+            Rectangle().fill(parchment.opacity(0.18)).frame(height: 3).padding(.top, 3)
+
             Spacer()
+
+            Text("FIRST")
+                .font(.system(size: 64, weight: .black, design: .serif))
+                .foregroundStyle(parchment)
+                .kerning(-1)
+            Text("LAUNCH")
+                .font(.system(size: 64, weight: .black, design: .serif))
+                .foregroundStyle(parchment)
+                .kerning(-1)
+                .offset(x: 26, y: -14)
+
+            HStack(spacing: 12) {
+                Rectangle().fill(blood).frame(width: 44, height: 5)
+                Text("MAGIC AND MUSCLES")
+                    .font(.system(.subheadline, design: .monospaced).bold())
+                    .foregroundStyle(parchment.opacity(0.85))
+                    .kerning(2)
+            }
+            .padding(.top, 6)
+
+            Text("Chaque sort épuise le corps.\nChaque mort te rend ta mémoire.\nPersonne d'autre ne s'en souviendra.")
+                .font(.system(.body, design: .serif).italic())
+                .foregroundStyle(parchment.opacity(0.65))
+                .lineSpacing(4)
+                .padding(.top, 26)
+
+            Spacer()
+
             Button(action: onStart) {
-                Text("Commencer l'aventure")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
-                    .background(.orange)
-                    .foregroundStyle(.black)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                HStack {
+                    Text("COMMENCER")
+                        .font(.system(.headline, design: .monospaced).bold())
+                        .kerning(3)
+                    Spacer()
+                    Text("→")
+                        .font(.headline.bold())
+                }
+                .foregroundStyle(ink)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 18)
+                .background(parchment)
             }
-            Text(gameCenter.statusText)
-                .font(.caption)
-                .foregroundStyle(.white.opacity(0.55))
-            Text("Prototype du menu d'accueil — v0.1")
-                .font(.caption)
-                .foregroundStyle(.white.opacity(0.4))
+            .buttonStyle(.plain)
+
+            HStack {
+                Text(gameCenter.statusText.uppercased())
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundStyle(parchment.opacity(0.45))
+                Spacer()
+                Circle()
+                    .fill(blood)
+                    .frame(width: 26, height: 26)
+                    .overlay(Text("FL").font(.system(size: 9, weight: .black, design: .serif)).foregroundStyle(parchment))
+                    .rotationEffect(.degrees(-8))
+            }
+            .padding(.top, 18)
         }
         .padding(28)
     }
