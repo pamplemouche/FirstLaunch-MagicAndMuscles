@@ -135,7 +135,7 @@ struct ConfigurationView: View {
                         .textFieldStyle(.roundedBorder)
                 }
 
-                HeroFigureView(hero: hero)
+                HeroMetalView(hero: hero)
                     .frame(height: 220)
                     .frame(maxWidth: .infinity)
 
@@ -206,30 +206,5 @@ struct ConfigurationView: View {
             }
             Slider(value: value, in: range).tint(.orange)
         }
-    }
-}
-
-struct HeroFigureView: View {
-    var hero: HeroProfile
-
-    var body: some View {
-        let width = 46 + hero.muscle * 70
-        let heightScale = (hero.heightCm - 150) / 55
-        VStack(spacing: 0) {
-            Circle()
-                .fill(hero.accent)
-                .frame(width: 44, height: 44)
-            RoundedRectangle(cornerRadius: width / 2.4)
-                .fill(hero.accent.opacity(0.85))
-                .frame(width: width, height: 92 + heightScale * 36)
-            HStack(spacing: width * 0.28) {
-                Capsule().fill(hero.accent.opacity(0.7))
-                    .frame(width: 16 + hero.muscle * 14, height: 62 + heightScale * 24)
-                Capsule().fill(hero.accent.opacity(0.7))
-                    .frame(width: 16 + hero.muscle * 14, height: 62 + heightScale * 24)
-            }
-        }
-        .animation(.easeInOut(duration: 0.25), value: hero.muscle)
-        .animation(.easeInOut(duration: 0.25), value: hero.heightCm)
     }
 }
