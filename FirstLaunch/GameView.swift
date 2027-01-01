@@ -114,7 +114,7 @@ struct JoystickView: View {
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
-                    let radius = size / 2
+                    let radius = size / 2 - size * 0.21
                     var dx = value.translation.width
                     var dy = value.translation.height
                     let length = sqrt(dx * dx + dy * dy)
@@ -123,7 +123,7 @@ struct JoystickView: View {
                         dy *= radius / length
                     }
                     offset = CGSize(width: dx, height: dy)
-                    onMove(SIMD2(Float(dx / radius), Float(-dy / radius)))
+                    onMove(SIMD2(Float(dx / (size / 2 - size * 0.21)), Float(-dy / (size / 2 - size * 0.21))))
                 }
                 .onEnded { _ in
                     offset = .zero
@@ -322,7 +322,7 @@ struct GameMetalView: UIViewRepresentable {
             let forward = SIMD3<Float>(-sin(yaw), 0, -cos(yaw))
             let right = SIMD3<Float>(-cos(yaw), 0, sin(yaw))
             let speed: Float = 5.2
-            position += (right * move.x + forward * move.y) * speed * dt
+            position += (right * -move.x + forward * -move.y) * speed * dt
             position.x = max(-slabHalf + 0.4, min(slabHalf - 0.4, position.x))
             position.z = max(-slabHalf + 0.4, min(slabHalf - 0.4, position.z))
 
