@@ -319,10 +319,10 @@ struct GameMetalView: UIViewRepresentable {
             yaw += lookStep.x * 0.004
             pitch = max(-1.2, min(1.2, pitch + lookStep.y * 0.004))
 
-            let forward = SIMD3<Float>(-sin(yaw), 0, -cos(yaw))
-            let right = SIMD3<Float>(-cos(yaw), 0, sin(yaw))
+            let forward = SIMD3<Float>(sin(yaw), 0, -cos(yaw))
+            let right = SIMD3<Float>(cos(yaw), 0, sin(yaw))
             let speed: Float = 5.2
-            position += (right * -move.x + forward * -move.y) * speed * dt
+            position += (right * move.x + forward * move.y) * speed * dt
             position.x = max(-slabHalf + 0.4, min(slabHalf - 0.4, position.x))
             position.z = max(-slabHalf + 0.4, min(slabHalf - 0.4, position.z))
 
