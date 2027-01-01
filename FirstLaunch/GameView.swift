@@ -44,8 +44,7 @@ struct GameView: View {
                         }
                         .onEnded { _ in lookDelta = .zero }
                 )
-                .padding(.leading, 220)
-                .padding(.bottom, controlSize + 60)
+                .ignoresSafeArea()
 
             // Paupières : clignements après l'entrée dans le personnage
             VStack(spacing: 0) {
@@ -274,12 +273,12 @@ struct GameMetalView: UIViewRepresentable {
             var camPosition = position
             var camPitch = pitch
             if spawnTime < 2.8 {
-                camPosition = SIMD3(0, 7.5, 6.8)
-                camPitch = -1.05
+                camPosition = SIMD3(0, 8.5, 10.5)
+                camPitch = 1.05
             } else if spawnTime < 4.3 {
                 let k = Self.smoothstep((spawnTime - 2.8) / 1.5)
-                camPosition = SIMD3(0, 7.5 + (eyeHeight - 7.5) * k, 6.8 + (6 - 6.8) * k)
-                camPitch = -1.05 * (1 - k)
+                camPosition = SIMD3(0, 8.5 + (eyeHeight - 8.5) * k, 10.5 + (6 - 10.5) * k)
+                camPitch = 1.05 * (1 - k)
             }
             let camera = Self.rotationX(camPitch) * Self.rotationY(yaw) * Self.translation(-camPosition.x, -camPosition.y, -camPosition.z)
             let base = projection * camera
@@ -314,7 +313,7 @@ struct GameMetalView: UIViewRepresentable {
             let lookStep = lookDelta - lastLook
             lastLook = lookDelta
             yaw -= lookStep.x * 0.004
-            pitch = max(-1.2, min(1.2, pitch - lookStep.y * 0.004))
+            pitch = max(-1.2, min(1.2, pitch + lookStep.y * 0.004))
 
             let forward = SIMD3<Float>(-sin(yaw), 0, -cos(yaw))
             let right = SIMD3<Float>(cos(yaw), 0, -sin(yaw))
