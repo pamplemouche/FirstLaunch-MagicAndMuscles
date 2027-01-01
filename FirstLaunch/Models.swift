@@ -14,7 +14,7 @@ struct HeroProfile {
     var endurance: Double = 0.5
     var magicAffinity: Double = 0.5
     var accent: Color = .orange
-    var connectGameCenterAtStart: Bool = true
+    var connectGameCenterAtStart: Bool = false
 
     var buildLabel: String {
         switch muscle {

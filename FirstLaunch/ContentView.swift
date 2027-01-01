@@ -3,6 +3,7 @@ import SwiftUI
 struct ContentView: View {
     @State private var screen: AppScreen = .menu
     @State private var hero = HeroProfile()
+    @StateObject private var gameCenter = GameCenterManager()
 
     var body: some View {
         ZStack {
@@ -14,11 +15,14 @@ struct ContentView: View {
 
             switch screen {
             case .menu:
-                MenuView { screen = .configuration }
+                MenuView(gameCenter: gameCenter) { screen = .configuration }
             case .configuration:
-                ConfigurationView(hero: $hero) { screen = .pact }
+                ConfigurationView(hero: $hero, gameCenter: gameCenter) { screen = .pact }
             case .pact:
-                PactView(hero: hero) { screen = .sealed }
+                PactView(hero: hero) {
+                    Task { await gameCenter.saveAnchor(heroName: hero.name) }
+                    screen = .sealed
+                }
             case .sealed:
                 SealedView(hero: hero) { screen = .menu }
             }
@@ -28,6 +32,7 @@ struct ContentView: View {
 }
 
 struct MenuView: View {
+    @ObservedObject var gameCenter: GameCenterManager
     var onStart: () -> Void
 
     var body: some View {
@@ -59,6 +64,9 @@ struct MenuView: View {
                     .foregroundStyle(.black)
                     .clipShape(RoundedRectangle(cornerRadius: 14))
             }
+            Text(gameCenter.statusText)
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.55))
             Text("Prototype du menu d'accueil — v0.1")
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.4))
@@ -69,6 +77,7 @@ struct MenuView: View {
 
 struct ConfigurationView: View {
     @Binding var hero: HeroProfile
+    @ObservedObject var gameCenter: GameCenterManager
     var onDone: () -> Void
 
     private let accents: [Color] = [.orange, .red, .teal, .purple, .green]
@@ -114,16 +123,27 @@ struct ConfigurationView: View {
                     }
                 }
 
-                Toggle(isOn: $hero.connectGameCenterAtStart) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Se connecter à Game Center dès le début")
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Game Center").font(.headline).foregroundStyle(.white)
+                    Text("Aucune connexion automatique. Te connecter maintenant, au premier lancement, ancre ta progression. Te connecter plus tard… c'est autre chose.")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.55))
+                    Button {
+                        hero.connectGameCenterAtStart = true
+                        gameCenter.authenticate()
+                    } label: {
+                        Text(gameCenter.isAuthenticated ? "Connecté : \(gameCenter.playerName)" : "Se connecter à Game Center")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(gameCenter.isAuthenticated ? Color.green.opacity(0.35) : Color.white.opacity(0.14))
                             .foregroundStyle(.white)
-                        Text("Recommandé pour ancrer ta progression.")
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.55))
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
+                    Text(gameCenter.statusText)
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.55))
                 }
-                .tint(.orange)
 
                 Button(action: onDone) {
                     Text("Valider la configuration")
