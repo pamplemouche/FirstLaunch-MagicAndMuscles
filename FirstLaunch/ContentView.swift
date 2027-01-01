@@ -20,8 +20,10 @@ struct ContentView: View {
                     Task { await gameCenter.saveAnchor(heroName: hero.name) }
                     screen = .sealed
                 }
+            case .game:
+                GameView(hero: hero)
             case .sealed:
-                SealedView(hero: hero) { screen = .menu }
+                SealedView(hero: hero) { screen = .game }
             }
         }
         .preferredColorScheme(.dark)

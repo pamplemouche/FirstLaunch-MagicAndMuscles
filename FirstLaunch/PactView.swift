@@ -143,7 +143,7 @@ struct SealedView: View {
                 .foregroundStyle(.white.opacity(0.7))
             Spacer()
             Button(action: onRestart) {
-                Text("Revoir le menu")
+                Text("Entrer dans le monde")
                     .font(.headline)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 16)

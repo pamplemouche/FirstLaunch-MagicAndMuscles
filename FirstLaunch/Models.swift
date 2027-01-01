@@ -5,6 +5,7 @@ enum AppScreen {
     case configuration
     case pact
     case sealed
+    case game
 }
 
 struct HeroProfile {
