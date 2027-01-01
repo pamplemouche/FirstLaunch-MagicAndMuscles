@@ -9,6 +9,7 @@ struct GameView: View {
     @State private var move = SIMD2<Float>(0, 0)
     @State private var jumpPressed = false
     @State private var lookDelta = SIMD2<Float>(0, 0)
+    @State private var lastLookTranslation = CGSize.zero
     @State private var controlsVisible = false
     @State private var eyelid: CGFloat = 0
 
@@ -40,9 +41,12 @@ struct GameView: View {
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { value in
-                            lookDelta = SIMD2(Float(value.translation.width), Float(value.translation.height))
+                            let dx = value.translation.width - lastLookTranslation.width
+                            let dy = value.translation.height - lastLookTranslation.height
+                            lastLookTranslation = value.translation
+                            lookDelta += SIMD2(Float(dx), Float(dy))
                         }
-                        .onEnded { _ in lookDelta = .zero }
+                        .onEnded { _ in lastLookTranslation = .zero }
                 )
                 .ignoresSafeArea()
 
@@ -312,11 +316,11 @@ struct GameMetalView: UIViewRepresentable {
             if spawnTime < 4.3 { return }
             let lookStep = lookDelta - lastLook
             lastLook = lookDelta
-            yaw -= lookStep.x * 0.004
+            yaw += lookStep.x * 0.004
             pitch = max(-1.2, min(1.2, pitch + lookStep.y * 0.004))
 
             let forward = SIMD3<Float>(-sin(yaw), 0, -cos(yaw))
-            let right = SIMD3<Float>(cos(yaw), 0, -sin(yaw))
+            let right = SIMD3<Float>(-cos(yaw), 0, sin(yaw))
             let speed: Float = 5.2
             position += (right * move.x + forward * move.y) * speed * dt
             position.x = max(-slabHalf + 0.4, min(slabHalf - 0.4, position.x))
