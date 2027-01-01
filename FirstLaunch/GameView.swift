@@ -9,6 +9,8 @@ struct GameView: View {
     @State private var move = SIMD2<Float>(0, 0)
     @State private var jumpPressed = false
     @State private var lookDelta = SIMD2<Float>(0, 0)
+    @State private var controlsVisible = false
+    @State private var eyelid: CGFloat = 0
 
     private let controlSize: CGFloat = 132
 
@@ -45,6 +47,15 @@ struct GameView: View {
                 .padding(.leading, 220)
                 .padding(.bottom, controlSize + 60)
 
+            // Paupières : clignements après l'entrée dans le personnage
+            VStack(spacing: 0) {
+                Color.black.frame(height: eyelid)
+                Spacer()
+                Color.black.frame(height: eyelid)
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+
             VStack {
                 Spacer()
                 HStack(alignment: .bottom) {
@@ -59,6 +70,24 @@ struct GameView: View {
                 .padding(.horizontal, 26)
                 .padding(.bottom, 34)
             }
+            .opacity(controlsVisible ? 1 : 0)
+            .allowsHitTesting(controlsVisible)
+        }
+        .onAppear { runSpawnSequence() }
+    }
+
+    /// Sceau (2,8 s) → entrée dans le personnage (1,4 s) → clignements → contrôles.
+    private func runSpawnSequence() {
+        let blinkStart = 4.3
+        for (delay, closed) in [(0.0, true), (0.22, false), (0.55, true), (0.80, false), (1.25, true), (1.55, false)] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + blinkStart + delay) {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    eyelid = closed ? 460 : 0
+                }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6.1) {
+            withAnimation(.easeOut(duration: 0.5)) { controlsVisible = true }
         }
     }
 }
@@ -171,6 +200,7 @@ struct GameMetalView: UIViewRepresentable {
         private var pitch: Float = 0
         private var lastLook = SIMD2<Float>(0, 0)
         private var wasJumping = false
+        private var spawnTime: Float = 0
         private let eyeHeight: Float = 1.7
         private let slabHalf: Float = 30
 
@@ -240,7 +270,18 @@ struct GameMetalView: UIViewRepresentable {
 
             let aspect = Float(view.drawableSize.width / max(view.drawableSize.height, 1))
             let projection = Self.perspective(fovY: 1.15, aspect: aspect, near: 0.05, far: 200)
-            let camera = Self.rotationX(pitch) * Self.rotationY(yaw) * Self.translation(-position.x, -position.y, -position.z)
+            // Caméra de spawn : au-dessus du sceau, puis descente dans le personnage.
+            var camPosition = position
+            var camPitch = pitch
+            if spawnTime < 2.8 {
+                camPosition = SIMD3(0, 7.5, 6.8)
+                camPitch = -1.05
+            } else if spawnTime < 4.3 {
+                let k = Self.smoothstep((spawnTime - 2.8) / 1.5)
+                camPosition = SIMD3(0, 7.5 + (eyeHeight - 7.5) * k, 6.8 + (6 - 6.8) * k)
+                camPitch = -1.05 * (1 - k)
+            }
+            let camera = Self.rotationX(camPitch) * Self.rotationY(yaw) * Self.translation(-camPosition.x, -camPosition.y, -camPosition.z)
             let base = projection * camera
 
             // La grande plaque grise
@@ -259,6 +300,8 @@ struct GameMetalView: UIViewRepresentable {
                     center: SIMD3(0, 0.06, 6), size: SIMD3(1.2, 0.12, 1.2),
                     color: SIMD4(0.55, 0.10, 0.08, 1), base: base)
 
+            drawSeal(encoder: encoder, device: device, base: base)
+
             encoder.endEncoding()
             buffer.present(drawable)
             buffer.commit()
@@ -266,6 +309,8 @@ struct GameMetalView: UIViewRepresentable {
 
         private func stepPhysics() {
             let dt: Float = 1.0 / 60.0
+            spawnTime += dt
+            if spawnTime < 4.3 { return }
             let lookStep = lookDelta - lastLook
             lastLook = lookDelta
             yaw -= lookStep.x * 0.004
@@ -291,6 +336,55 @@ struct GameMetalView: UIViewRepresentable {
             }
         }
 
+        /// Sceau magique qui se dessine au sol pendant le spawn, puis s'efface.
+        private func drawSeal(encoder: MTLRenderCommandEncoder, device: MTLDevice, base: simd_float4x4) {
+            let drawProgress = min(spawnTime / 2.8, 1)
+            let fade: Float = spawnTime < 4.3 ? 1 : max(0, 1 - (spawnTime - 4.3) / 1.2)
+            if fade <= 0 { return }
+            let center = SIMD3<Float>(0, 0.03, 6)
+            let glow = SIMD4<Float>(0.95 * fade, 0.42 * fade, 0.10 * fade, 1)
+
+            // Deux anneaux concentriques, dessinés segment par segment
+            for (radius, width) in [(Float(2.2), Float(0.09)), (Float(1.75), Float(0.05))] {
+                let segments = 72
+                let visible = Int(Float(segments) * drawProgress)
+                for i in 0..<visible {
+                    let a0 = Float(i) / Float(segments) * 2 * .pi
+                    let mid = a0 + .pi / Float(segments)
+                    let pos = center + SIMD3(cos(mid) * radius, 0, sin(mid) * radius)
+                    let segLen = 2 * .pi * radius / Float(segments) + 0.02
+                    drawBox(encoder: encoder, device: device, center: pos,
+                            size: SIMD3(segLen, 0.03, width), color: glow, base: base, rotationY: -mid)
+                }
+            }
+            // Étoile à cinq branches, tracée après les anneaux
+            let starProgress = max(0, min(1, (drawProgress - 0.45) / 0.55))
+            if starProgress > 0 {
+                var points: [SIMD3<Float>] = []
+                for i in 0..<5 {
+                    let angle = Float(i) * 4 * .pi / 5 - .pi / 2
+                    points.append(center + SIMD3(cos(angle) * 1.7, 0, sin(angle) * 1.7))
+                }
+                for i in 0..<5 {
+                    let from = points[i]
+                    let to = points[(i + 1) % 5]
+                    let steps = 26
+                    let visible = Int(Float(steps) * starProgress)
+                    for s in 0..<visible {
+                        let k = Float(s) / Float(steps)
+                        let pos = from + (to - from) * k
+                        drawBox(encoder: encoder, device: device, center: pos,
+                                size: SIMD3(0.11, 0.03, 0.11), color: glow, base: base)
+                    }
+                }
+            }
+        }
+
+        private static func smoothstep(_ x: Float) -> Float {
+            let c = max(0, min(1, x))
+            return c * c * (3 - 2 * c)
+        }
+
         private struct Uniforms {
             var mvp: simd_float4x4
             var color: SIMD4<Float>
@@ -299,8 +393,17 @@ struct GameMetalView: UIViewRepresentable {
 
         private func drawBox(encoder: MTLRenderCommandEncoder, device: MTLDevice,
                              center: SIMD3<Float>, size: SIMD3<Float>,
-                             color: SIMD4<Float>, base: simd_float4x4) {
-            let vertices = Self.boxVertices(center: center, size: size)
+                             color: SIMD4<Float>, base: simd_float4x4, rotationY: Float = 0) {
+            var vertices = Self.boxVertices(center: center, size: size)
+            if rotationY != 0 {
+                let c = cos(rotationY), s = sin(rotationY)
+                for i in stride(from: 0, to: vertices.count, by: 6) {
+                    let dx = vertices[i] - center.x
+                    let dz = vertices[i + 2] - center.z
+                    vertices[i] = center.x + dx * c + dz * s
+                    vertices[i + 2] = center.z - dx * s + dz * c
+                }
+            }
             guard let vertexBuffer = device.makeBuffer(bytes: vertices,
                                                        length: vertices.count * MemoryLayout<Float>.size,
                                                        options: .storageModeShared) else { return }
