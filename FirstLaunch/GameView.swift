@@ -275,7 +275,7 @@ struct GameMetalView: UIViewRepresentable {
         private let eyeHeight: Float = 1.7
         private let worldHalf: Float = 3000
         private let chunkSize: Float = 64
-        private let chunkRadius = 2
+        private let chunkRadius = 1
 
         func setup(view: MTKView) {
             guard let device = view.device else { return }
@@ -371,32 +371,39 @@ struct GameMetalView: UIViewRepresentable {
 
         private func chunkVertices(cx: Int, cz: Int) -> [Float] {
             var out: [Float] = []
-            let cells = 20
+            let cells = 16
             let step = chunkSize / Float(cells)
             let originX = Float(cx) * chunkSize
             let originZ = Float(cz) * chunkSize
-            func vertex(_ x: Float, _ z: Float) -> [Float] {
-                let h = Self.height(x, z)
-                let e: Float = 2
-                let hx = Self.height(x + e, z) - Self.height(x - e, z)
-                let hz = Self.height(x, z + e) - Self.height(x, z - e)
-                var normal = SIMD3<Float>(-hx / (2 * e), 1, -hz / (2 * e))
+            // Hauteurs calculées une seule fois sur la grille du chunk
+            var heights: [[Float]] = []
+            for i in 0...cells {
+                var row: [Float] = []
+                for j in 0...cells {
+                    row.append(Self.height(originX + Float(i) * step, originZ + Float(j) * step))
+                }
+                heights.append(row)
+            }
+            func vertex(_ i: Int, _ j: Int) -> [Float] {
+                let x = originX + Float(i) * step
+                let z = originZ + Float(j) * step
+                let h = heights[i][j]
+                let hx = heights[min(i + 1, cells)][j] - heights[max(i - 1, 0)][j]
+                let hz = heights[i][min(j + 1, cells)] - heights[i][max(j - 1, 0)]
+                var normal = SIMD3<Float>(-hx / (2 * step), 1, -hz / (2 * step))
                 normal = simd_normalize(normal)
-                let slope = 1 - normal.y
-                let color = Self.terrainColor(height: h, slope: slope)
+                let color = Self.terrainColor(height: h, slope: 1 - normal.y)
                 return [x, h, z, normal.x, normal.y, normal.z, color.x, color.y, color.z]
             }
             for i in 0..<cells {
                 for j in 0..<cells {
-                    let x0 = originX + Float(i) * step
-                    let z0 = originZ + Float(j) * step
-                    let a = vertex(x0, z0), b = vertex(x0 + step, z0)
-                    let c = vertex(x0 + step, z0 + step), d = vertex(x0, z0 + step)
+                    let a = vertex(i, j), b = vertex(i + 1, j)
+                    let c = vertex(i + 1, j + 1), d = vertex(i, j + 1)
                     out += a + d + b + b + d + c
                 }
             }
             // Arbres et rochers déterministes du chunk
-            for n in 0..<14 {
+            for n in 0..<8 {
                 let rx = originX + Self.hash(cx * 131 + n, cz * 17) * chunkSize
                 let rz = originZ + Self.hash(cx * 17, cz * 131 + n) * chunkSize
                 let h = Self.height(rx, rz)
@@ -458,7 +465,7 @@ struct GameMetalView: UIViewRepresentable {
                     }
                 }
             }
-            for (_, cx, cz) in missing.sorted(by: { $0.0 < $1.0 }).prefix(2) {
+            for (_, cx, cz) in missing.sorted(by: { $0.0 < $1.0 }).prefix(1) {
                 let vertices = chunkVertices(cx: cx, cz: cz)
                 if let vertexBuffer = device.makeBuffer(bytes: vertices,
                                                         length: vertices.count * MemoryLayout<Float>.size,
