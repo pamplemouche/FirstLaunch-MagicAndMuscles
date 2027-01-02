@@ -4,12 +4,19 @@ import simd
 
 /// Personnage 3D rendu en Metal : volumes paramétrés par la taille et la musculature.
 /// Pas d'image, pas de sprite : de la géométrie, éclairée en temps réel.
-struct HeroMetalView: UIViewRepresentable {
+struct HeroMetalView: PlatformRepresentable {
     var hero: HeroProfile
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    func makeUIView(context: Context) -> MTKView {
+    #if os(macOS)
+    func makeNSView(context: Context) -> MTKView { makeMetalView(context: context) }
+    func updateNSView(_ view: MTKView, context: Context) { updateMetalView(view, context: context) }
+#else
+    func makeUIView(context: Context) -> MTKView { makeMetalView(context: context) }
+    func updateUIView(_ view: MTKView, context: Context) { updateMetalView(view, context: context) }
+#endif
+    private func makeMetalView(context: Context) -> MTKView {
         let view = MTKView()
         view.device = MTLCreateSystemDefaultDevice()
         view.clearColor = MTLClearColor(red: 0.07, green: 0.06, blue: 0.05, alpha: 1)
@@ -18,12 +25,16 @@ struct HeroMetalView: UIViewRepresentable {
         view.preferredFramesPerSecond = 60
         context.coordinator.setup(view: view)
         view.delegate = context.coordinator
+        #if os(macOS)
+        let pan = NSPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePanMac(_:)))
+        #else
         let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePan(_:)))
+        #endif
         view.addGestureRecognizer(pan)
         return view
     }
 
-    func updateUIView(_ uiView: MTKView, context: Context) {
+    private func updateMetalView(_ view: MTKView, context: Context) {
         context.coordinator.hero = hero
     }
 
@@ -82,10 +93,17 @@ struct HeroMetalView: UIViewRepresentable {
             depthState = device.makeDepthStencilState(descriptor: depthDescriptor)
         }
 
+        #if os(macOS)
+        @objc func handlePanMac(_ gesture: NSPanGestureRecognizer) {
+            angle += Float(gesture.translation(in: gesture.view).x) * 0.006
+            gesture.setTranslation(.zero, in: gesture.view)
+        }
+        #else
         @objc func handlePan(_ gesture: UIPanGestureRecognizer) {
             angle += Float(gesture.translation(in: gesture.view).x) * 0.0006
             gesture.setTranslation(.zero, in: gesture.view)
         }
+        #endif
 
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
@@ -186,7 +204,11 @@ struct HeroMetalView: UIViewRepresentable {
 
         private static func colorComponents(_ color: Color) -> SIMD4<Float> {
             var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            #if os(macOS)
+            NSColor(color).usingColorSpace(.sRGB)?.getRed(&r, green: &g, blue: &b, alpha: &a)
+            #else
             UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a)
+            #endif
             return SIMD4(Float(r), Float(g), Float(b), 1)
         }
 

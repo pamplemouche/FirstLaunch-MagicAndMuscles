@@ -1,6 +1,8 @@
 import Foundation
 import GameKit
+#if os(iOS)
 import UIKit
+#endif
 
 /// Connexion Game Center au premier lancement : c'est elle qui scelle le pacte.
 /// L'ancre de progression est une sauvegarde Game Center (GKSavedGame).
@@ -20,7 +22,9 @@ final class GameCenterManager: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 if let viewController {
+                    #if os(iOS)
                     self.present(viewController)
+                    #endif
                     return
                 }
                 if localPlayer.isAuthenticated {
@@ -77,9 +81,11 @@ final class GameCenterManager: ObservableObject {
         }
     }
 
+#if os(iOS)
     private func present(_ viewController: UIViewController) {
         guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
               let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else { return }
         root.present(viewController, animated: true)
     }
+#endif
 }
