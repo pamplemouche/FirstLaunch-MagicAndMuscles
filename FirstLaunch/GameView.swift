@@ -372,9 +372,9 @@ struct GameMetalView: PlatformRepresentable {
                     float t = u.fog.w;
                     float2 p = in.worldPos.xz;
                     float3 wn = normalize(float3(
-                        sin(p.x * 0.35 + t * 1.7) * 0.08 + sin(p.x * 1.3 - t * 2.6) * 0.04,
+                        sin(p.x * 0.12 + t * 1.1) * 0.05 + sin((p.x + p.y) * 0.45 - t * 1.8) * 0.025,
                         1.0,
-                        cos(p.y * 0.31 - t * 1.4) * 0.08 + cos(p.y * 1.1 + t * 2.2) * 0.04));
+                        cos(p.y * 0.10 - t * 0.9) * 0.05 + cos((p.y - p.x) * 0.38 + t * 1.5) * 0.025));
                     float fresnel = pow(1.0 - max(dot(viewDir, wn), 0.0), 3.0);
                     float3 deep = float3(0.05, 0.22, 0.42);
                     float3 skyRef = float3(0.55, 0.72, 0.92);
@@ -574,9 +574,6 @@ struct GameMetalView: PlatformRepresentable {
             // Chunks autour du joueur, générés à la demande et mis en cache
             let centerCx = Int(floor(position.x / chunkSize))
             let centerCz = Int(floor(position.z / chunkSize))
-            drawImmediate(encoder: encoder, device: device,
-                          vertices: Self.boxVertices(center: position, size: SIMD3(1600, 900, 1600),
-                                                     color: SIMD3(2, 0, 0)))
             var needed = Set<String>()
             var missing: [(Int, Int, Int)] = []
             for dx in -chunkRadius...chunkRadius {
@@ -802,7 +799,7 @@ struct GameMetalView: PlatformRepresentable {
         // FLUIDS : pluie en particules autour du joueur
         private func drawRain(encoder: MTLRenderCommandEncoder, device: MTLDevice) {
             var vertices: [Float] = []
-            let count = 260
+            let count = 520
             for i in 0..<count {
                 let rx = position.x + (Self.hash(i, 7) - 0.5) * 70
                 let rz = position.z + (Self.hash(i, 13) - 0.5) * 70
@@ -814,7 +811,7 @@ struct GameMetalView: PlatformRepresentable {
                 let n = SIMD3<Float>(0, 1, 0)
                 vertices += [rx, ry, rz, n.x, n.y, n.z, c.x, c.y, c.z]
                 vertices += [rx + 0.03, ry, rz, n.x, n.y, n.z, c.x, c.y, c.z]
-                vertices += [rx, ry + 0.55, rz, n.x, n.y, n.z, c.x, c.y, c.z]
+                vertices += [rx, ry + 0.34, rz, n.x, n.y, n.z, c.x, c.y, c.z]
             }
             drawImmediate(encoder: encoder, device: device, vertices: vertices)
         }
