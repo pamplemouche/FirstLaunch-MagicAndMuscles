@@ -312,7 +312,7 @@ struct GameMetalView: PlatformRepresentable {
         private var depthState: MTLDepthStencilState?
         private var chunkBuffers: [String: (buffer: MTLBuffer, count: Int)] = [:]
 
-        private var position = SIMD3<Float>(0, 1.7, 6)
+        private var position = SIMD3<Float>(1187, 7.7, 665)
         private var velocityY: Float = 0
         private var yaw: Float = 0
         private var pitch: Float = 0
@@ -441,16 +441,34 @@ struct GameMetalView: PlatformRepresentable {
             return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v
         }
 
+        // Relief réel : rectangle maps3d 49,315-52,685 N, -0,68-4,68 E,
+        // altitudes libres AWS Terrain Tiles, grille 512x512 embarquée.
+        static let heightGrid: [Int16] = {
+            guard let url = Bundle.main.url(forResource: "heightmap", withExtension: "bin"),
+                  let data = try? Data(contentsOf: url), data.count == 512 * 512 * 2 else { return [] }
+            return data.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
+        }()
+
         static func height(_ x: Float, _ z: Float) -> Float {
-            var h: Float = 0
-            h += noise(x / 420, z / 420) * 90
-            h += noise(x / 160, z / 160) * 34
-            h += noise(x / 55, z / 55) * 9
-            h += noise(x / 16, z / 16) * 1.6
-            h += noise(x / 5, z / 5) * 0.35
-            h -= 46
-            // Plaine d'accueil aplanie autour du spawn et du sceau
-            let distSpawn = sqrt(x * x + (z - 6) * (z - 6))
+            var h: Float
+            if heightGrid.count == 512 * 512 {
+                let u = min(max((x + 3000) / 6000, 0), 1) * 511
+                let v = min(max((z + 3000) / 6000, 0), 1) * 511
+                let i = Int(u), j = Int(v)
+                let i2 = min(i + 1, 511), j2 = min(j + 1, 511)
+                let fu = u - Float(i), fv = v - Float(j)
+                func sample(_ ii: Int, _ jj: Int) -> Float { Float(heightGrid[jj * 512 + ii]) }
+                let top = sample(i, j) + (sample(i2, j) - sample(i, j)) * fu
+                let bottom = sample(i, j2) + (sample(i2, j2) - sample(i, j2)) * fu
+                let real = top + (bottom - top) * fv
+                // Mer sous zéro, terres exagérées x0,12 pour lire le relief à 6 km
+                h = real < 0 ? real * 0.04 - 1.5 : 1.5 + real * 0.12
+                h += noise(x / 16, z / 16) * 0.8
+            } else {
+                h = noise(x / 420, z / 420) * 90 - 46
+            }
+            // Plaine d'accueil aplanie autour du spawn (près de Lille) et du sceau
+            let distSpawn = sqrt((x - 1187) * (x - 1187) + (z - 665) * (z - 665))
             let flatten = smoothstep(min(max((distSpawn - 26) / 90, 0), 1))
             return 6 + (h - 6) * flatten
         }
@@ -515,7 +533,7 @@ struct GameMetalView: PlatformRepresentable {
                 let occlusion = 0.72 + 0.28 * min(max((h + 4) / 22, 0), 1)
                 color *= occlusion * (1 - min(max((1 - normal.y) * 0.55, 0), 0.4))
                 // DECAL : chemin de terre qui part du spawn vers le nord
-                if abs(x) < 2.2 && z < 6 && z > -420 && h > 0.8 {
+                if abs(x - 1187) < 2.2 && z < 665 && z > 240 && h > 0.8 {
                     color = SIMD3(0.55, 0.44, 0.30) * variation
                 }
                 return [x, h, z, normal.x, normal.y, normal.z, color.x, color.y, color.z]
@@ -571,11 +589,11 @@ struct GameMetalView: PlatformRepresentable {
             var camPosition = position
             var camPitch = pitch
             if spawnTime < 2.8 {
-                camPosition = SIMD3(0, 8.5, 10.5)
+                camPosition = SIMD3(1187, 8.5, 669.5)
                 camPitch = 1.05
             } else if spawnTime < 4.3 {
                 let k = Self.smoothstep((spawnTime - 2.8) / 1.5)
-                camPosition = SIMD3(0, 8.5 + (eyeHeight - 8.5) * k, 10.5 + (6 - 10.5) * k)
+                camPosition = SIMD3(1187, 8.5 + (eyeHeight - 8.5) * k, 669.5 + (665 - 669.5) * k)
                 camPitch = 1.05 * (1 - k)
             }
             let camera = Self.rotationX(camPitch) * Self.rotationY(yaw) * Self.translation(-camPosition.x, -camPosition.y, -camPosition.z)
@@ -682,7 +700,7 @@ struct GameMetalView: PlatformRepresentable {
             let dt: Float = 1.0 / 60.0
             if deathCounter != seenDeaths {
                 seenDeaths = deathCounter
-                position = SIMD3(0, 1.7, 6)
+                position = SIMD3(1187, 7.7, 665)
                 velocityY = 0
                 yaw = 0
                 pitch = 0
@@ -690,7 +708,7 @@ struct GameMetalView: PlatformRepresentable {
             }
             if teleportCounter != seenTeleports {
                 seenTeleports = teleportCounter
-                position = SIMD3(0, Self.height(0, 6) + eyeHeight, 6)
+                position = SIMD3(1187, Self.height(1187, 665) + eyeHeight, 665)
                 velocityY = 0
             }
             spawnTime += dt
@@ -765,7 +783,7 @@ struct GameMetalView: PlatformRepresentable {
             let drawProgress = min(spawnTime / 2.8, 1)
             let fade: Float = spawnTime < 4.3 ? 1 : max(0, 1 - (spawnTime - 4.3) / 1.2)
             if fade <= 0 { return }
-            let center = SIMD3<Float>(0, Self.height(0, 6) + 0.06, 6)
+            let center = SIMD3<Float>(1187, Self.height(1187, 665) + 0.06, 665)
             let glow = SIMD3<Float>(0.95 * fade, 0.42 * fade, 0.10 * fade)
             var vertices: [Float] = []
             for (radius, width) in [(Float(2.2), Float(0.09)), (Float(1.75), Float(0.05))] {
