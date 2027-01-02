@@ -162,7 +162,8 @@ struct JumpButton: View {
     }
 }
 
-/// Rendu Metal de la plaque : sol gris quadrillé, bordures, quelques repères de hauteur.
+/// Monde immense streamé en chunks, méthode VoxelMouche à l'échelle Genshin :
+/// terrain déterministe généré autour du joueur, jamais tout chargé en même temps.
 struct GameMetalView: UIViewRepresentable {
     @Binding var move: SIMD2<Float>
     @Binding var jumpPressed: Bool
@@ -173,7 +174,7 @@ struct GameMetalView: UIViewRepresentable {
     func makeUIView(context: Context) -> MTKView {
         let view = MTKView()
         view.device = MTLCreateSystemDefaultDevice()
-        view.clearColor = MTLClearColor(red: 0.62, green: 0.68, blue: 0.74, alpha: 1)
+        view.clearColor = MTLClearColor(red: 0.62, green: 0.74, blue: 0.86, alpha: 1)
         view.colorPixelFormat = .bgra8Unorm
         view.depthStencilPixelFormat = .depth32Float
         view.preferredFramesPerSecond = 60
@@ -196,6 +197,7 @@ struct GameMetalView: UIViewRepresentable {
         private var queue: MTLCommandQueue?
         private var pipeline: MTLRenderPipelineState?
         private var depthState: MTLDepthStencilState?
+        private var chunkBuffers: [String: (buffer: MTLBuffer, count: Int)] = [:]
 
         private var position = SIMD3<Float>(0, 1.7, 6)
         private var velocityY: Float = 0
@@ -205,7 +207,9 @@ struct GameMetalView: UIViewRepresentable {
         private var wasJumping = false
         private var spawnTime: Float = 0
         private let eyeHeight: Float = 1.7
-        private let slabHalf: Float = 30
+        private let worldHalf: Float = 3000
+        private let chunkSize: Float = 64
+        private let chunkRadius = 4
 
         func setup(view: MTKView) {
             guard let device = view.device else { return }
@@ -213,28 +217,25 @@ struct GameMetalView: UIViewRepresentable {
             let source = """
             #include <metal_stdlib>
             using namespace metal;
-            struct Uniforms { float4x4 mvp; float4 color; float4 lightDir; };
-            struct VertexIn { float3 position [[attribute(0)]]; float3 normal [[attribute(1)]]; };
-            struct VertexOut { float4 position [[position]]; float3 normal; float4 color; float3 world; };
+            struct Uniforms { float4x4 mvp; float4 lightDir; float4 fog; };
+            struct VertexIn { float3 position [[attribute(0)]]; float3 normal [[attribute(1)]]; float3 color [[attribute(2)]]; };
+            struct VertexOut { float4 position [[position]]; float3 normal; float3 color; float depth; };
             vertex VertexOut vertexMain(VertexIn in [[stage_in]], constant Uniforms &u [[buffer(1)]]) {
                 VertexOut out;
                 out.position = u.mvp * float4(in.position, 1.0);
                 out.normal = in.normal;
-                out.color = u.color;
-                out.world = in.position;
+                out.color = in.color;
+                out.depth = out.position.w;
                 return out;
             }
             fragment float4 fragmentMain(VertexOut in [[stage_in]], constant Uniforms &u [[buffer(1)]]) {
                 float3 n = normalize(in.normal);
                 float diff = max(dot(n, normalize(u.lightDir.xyz)), 0.0);
-                float shade = 0.45 + 0.55 * diff;
-                float grid = 1.0;
-                if (n.y > 0.9) {
-                    float2 g = abs(fract(in.world.xz) - 0.5);
-                    float line = smoothstep(0.46, 0.5, max(g.x, g.y));
-                    grid = 1.0 - line * 0.35;
-                }
-                return float4(in.color.rgb * shade * grid, 1.0);
+                float shade = 0.42 + 0.58 * diff;
+                float3 col = in.color * shade;
+                float fogK = clamp((in.depth - u.fog.x) / (u.fog.y - u.fog.x), 0.0, 1.0);
+                col = mix(col, u.fog.z == 0.0 ? col : float3(0.62, 0.74, 0.86), fogK * 0.85);
+                return float4(col, 1.0);
             }
             """
             guard let library = try? device.makeLibrary(source: source, options: nil) else { return }
@@ -244,13 +245,12 @@ struct GameMetalView: UIViewRepresentable {
             descriptor.colorAttachments[0].pixelFormat = view.colorPixelFormat
             descriptor.depthAttachmentPixelFormat = view.depthStencilPixelFormat
             let vertexDescriptor = MTLVertexDescriptor()
-            vertexDescriptor.attributes[0].format = .float3
-            vertexDescriptor.attributes[0].offset = 0
-            vertexDescriptor.attributes[0].bufferIndex = 0
-            vertexDescriptor.attributes[1].format = .float3
-            vertexDescriptor.attributes[1].offset = MemoryLayout<Float>.size * 3
-            vertexDescriptor.attributes[1].bufferIndex = 0
-            vertexDescriptor.layouts[0].stride = MemoryLayout<Float>.size * 6
+            for index in 0..<3 {
+                vertexDescriptor.attributes[index].format = .float3
+                vertexDescriptor.attributes[index].offset = MemoryLayout<Float>.size * 3 * index
+                vertexDescriptor.attributes[index].bufferIndex = 0
+            }
+            vertexDescriptor.layouts[0].stride = MemoryLayout<Float>.size * 9
             descriptor.vertexDescriptor = vertexDescriptor
             pipeline = try? device.makeRenderPipelineState(descriptor: descriptor)
             let depthDescriptor = MTLDepthStencilDescriptor()
@@ -260,6 +260,94 @@ struct GameMetalView: UIViewRepresentable {
         }
 
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+
+        // MARK: - Terrain déterministe
+
+        static func hash(_ x: Int, _ z: Int) -> Float {
+            var h = UInt32(bitPattern: Int32(x &* 374761393 &+ z &* 668265263))
+            h = (h ^ (h >> 13)) &* 1274126177
+            return Float(h ^ (h >> 16)) / Float(UInt32.max)
+        }
+
+        static func noise(_ x: Float, _ z: Float) -> Float {
+            let xi = Int(floor(x)), zi = Int(floor(z))
+            let xf = x - Float(xi), zf = z - Float(zi)
+            let u = xf * xf * (3 - 2 * xf), v = zf * zf * (3 - 2 * zf)
+            let a = hash(xi, zi), b = hash(xi + 1, zi), c = hash(xi, zi + 1), d = hash(xi + 1, zi + 1)
+            return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v
+        }
+
+        static func height(_ x: Float, _ z: Float) -> Float {
+            var h: Float = 0
+            h += noise(x / 420, z / 420) * 90
+            h += noise(x / 160, z / 160) * 34
+            h += noise(x / 55, z / 55) * 9
+            h += noise(x / 16, z / 16) * 1.6
+            h -= 46
+            // Plaine d'accueil aplanie autour du spawn et du sceau
+            let distSpawn = sqrt(x * x + (z - 6) * (z - 6))
+            let flatten = smoothstep(min(max((distSpawn - 26) / 90, 0), 1))
+            return h * flatten
+        }
+
+        static func smoothstep(_ x: Float) -> Float {
+            let c = max(0, min(1, x))
+            return c * c * (3 - 2 * c)
+        }
+
+        static func terrainColor(height: Float, slope: Float) -> SIMD3<Float> {
+            if height < 0.4 { return SIMD3(0.76, 0.70, 0.52) }
+            if slope > 0.55 { return SIMD3(0.45, 0.44, 0.46) }
+            if height > 52 { return SIMD3(0.92, 0.94, 0.97) }
+            if height > 30 { return SIMD3(0.38, 0.48, 0.34) }
+            return SIMD3(0.32, 0.55, 0.28)
+        }
+
+        private func chunkVertices(cx: Int, cz: Int) -> [Float] {
+            var out: [Float] = []
+            let cells = 32
+            let step = chunkSize / Float(cells)
+            let originX = Float(cx) * chunkSize
+            let originZ = Float(cz) * chunkSize
+            func vertex(_ x: Float, _ z: Float) -> [Float] {
+                let h = Self.height(x, z)
+                let e: Float = 2
+                let hx = Self.height(x + e, z) - Self.height(x - e, z)
+                let hz = Self.height(x, z + e) - Self.height(x, z - e)
+                var normal = SIMD3<Float>(-hx / (2 * e), 1, -hz / (2 * e))
+                normal = simd_normalize(normal)
+                let slope = 1 - normal.y
+                let color = Self.terrainColor(height: h, slope: slope)
+                return [x, h, z, normal.x, normal.y, normal.z, color.x, color.y, color.z]
+            }
+            for i in 0..<cells {
+                for j in 0..<cells {
+                    let x0 = originX + Float(i) * step
+                    let z0 = originZ + Float(j) * step
+                    let a = vertex(x0, z0), b = vertex(x0 + step, z0)
+                    let c = vertex(x0 + step, z0 + step), d = vertex(x0, z0 + step)
+                    out += a + d + b + b + d + c
+                }
+            }
+            // Arbres et rochers déterministes du chunk
+            for n in 0..<26 {
+                let rx = originX + Self.hash(cx * 131 + n, cz * 17) * chunkSize
+                let rz = originZ + Self.hash(cx * 17, cz * 131 + n) * chunkSize
+                let h = Self.height(rx, rz)
+                if h < 0.6 || h > 34 { continue }
+                if sqrt(rx * rx + (rz - 6) * (rz - 6)) < 20 { continue }
+                if Self.hash(n, cx + cz) < 0.72 {
+                    out += Self.boxVertices(center: SIMD3(rx, h + 1.1, rz), size: SIMD3(0.45, 2.2, 0.45),
+                                            color: SIMD3(0.36, 0.24, 0.15))
+                    out += Self.boxVertices(center: SIMD3(rx, h + 3.4, rz), size: SIMD3(2.4, 2.8, 2.4),
+                                            color: SIMD3(0.16, 0.38, 0.18))
+                } else {
+                    out += Self.boxVertices(center: SIMD3(rx, h + 0.5, rz), size: SIMD3(1.6, 1.1, 1.4),
+                                            color: SIMD3(0.48, 0.47, 0.49))
+                }
+            }
+            return out
+        }
 
         func draw(in view: MTKView) {
             stepPhysics()
@@ -272,8 +360,7 @@ struct GameMetalView: UIViewRepresentable {
             encoder.setDepthStencilState(depthState)
 
             let aspect = Float(view.drawableSize.width / max(view.drawableSize.height, 1))
-            let projection = Self.perspective(fovY: 1.15, aspect: aspect, near: 0.05, far: 200)
-            // Caméra de spawn : au-dessus du sceau, puis descente dans le personnage.
+            let projection = Self.perspective(fovY: 1.15, aspect: aspect, near: 0.05, far: 900)
             var camPosition = position
             var camPitch = pitch
             if spawnTime < 2.8 {
@@ -286,25 +373,41 @@ struct GameMetalView: UIViewRepresentable {
             }
             let camera = Self.rotationX(camPitch) * Self.rotationY(yaw) * Self.translation(-camPosition.x, -camPosition.y, -camPosition.z)
             let base = projection * camera
+            var uniforms = Uniforms(mvp: base, lightDir: SIMD4(0.5, 0.9, 0.4, 0), fog: SIMD4(180, 520, 1, 0))
+            encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 1)
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 1)
 
-            // La grande plaque grise
-            drawBox(encoder: encoder, device: device,
-                    center: SIMD3(0, -0.5, 0), size: SIMD3(slabHalf * 2, 1, slabHalf * 2),
-                    color: SIMD4(0.52, 0.53, 0.55, 1), base: base)
-            // Repères : piliers de hauteurs différentes pour juger les déplacements
-            let pillars: [(Float, Float, Float)] = [(-6, -6, 2), (6, -6, 3), (-6, 6, 1.2), (6, 6, 4), (0, -12, 2.5), (-12, 0, 1.6), (12, 0, 2.2)]
-            for pillar in pillars {
-                drawBox(encoder: encoder, device: device,
-                        center: SIMD3(pillar.0, pillar.2 / 2, pillar.1), size: SIMD3(1.4, pillar.2, 1.4),
-                        color: SIMD4(0.42, 0.43, 0.46, 1), base: base)
+            // Chunks autour du joueur, générés à la demande et mis en cache
+            let centerCx = Int(floor(position.x / chunkSize))
+            let centerCz = Int(floor(position.z / chunkSize))
+            var needed = Set<String>()
+            for dx in -chunkRadius...chunkRadius {
+                for dz in -chunkRadius...chunkRadius {
+                    let cx = centerCx + dx, cz = centerCz + dz
+                    let key = "\(cx),\(cz)"
+                    needed.insert(key)
+                    if chunkBuffers[key] == nil {
+                        let vertices = chunkVertices(cx: cx, cz: cz)
+                        if let vertexBuffer = device.makeBuffer(bytes: vertices,
+                                                                length: vertices.count * MemoryLayout<Float>.size,
+                                                                options: .storageModeShared) {
+                            chunkBuffers[key] = (vertexBuffer, vertices.count / 9)
+                        }
+                    }
+                    if let chunk = chunkBuffers[key] {
+                        encoder.setVertexBuffer(chunk.buffer, offset: 0, index: 0)
+                        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: chunk.count)
+                    }
+                }
             }
-            // Marqueur de spawn, rouge sang
-            drawBox(encoder: encoder, device: device,
-                    center: SIMD3(0, 0.06, 6), size: SIMD3(1.2, 0.12, 1.2),
-                    color: SIMD4(0.55, 0.10, 0.08, 1), base: base)
+            chunkBuffers = chunkBuffers.filter { needed.contains($0.key) }
 
-            drawSeal(encoder: encoder, device: device, base: base)
-
+            // Eau : grand plan au niveau zéro autour du joueur
+            drawImmediate(encoder: encoder, device: device,
+                          vertices: Self.boxVertices(center: SIMD3(position.x, -0.25, position.z),
+                                                     size: SIMD3(900, 0.5, 900),
+                                                     color: SIMD3(0.16, 0.42, 0.62)))
+            drawSeal(encoder: encoder, device: device)
             encoder.endEncoding()
             buffer.present(drawable)
             buffer.commit()
@@ -321,46 +424,57 @@ struct GameMetalView: UIViewRepresentable {
 
             let forward = SIMD3<Float>(sin(yaw), 0, -cos(yaw))
             let right = SIMD3<Float>(cos(yaw), 0, sin(yaw))
-            let speed: Float = 5.2
+            let speed: Float = 7.5
             position += (right * move.x + forward * move.y) * speed * dt
-            position.x = max(-slabHalf + 0.4, min(slabHalf - 0.4, position.x))
-            position.z = max(-slabHalf + 0.4, min(slabHalf - 0.4, position.z))
+            position.x = max(-worldHalf, min(worldHalf, position.x))
+            position.z = max(-worldHalf, min(worldHalf, position.z))
 
-            let grounded = position.y <= eyeHeight + 0.001
+            let ground = Self.height(position.x, position.z) + eyeHeight
+            let grounded = position.y <= ground + 0.001
             if jumpPressed && grounded && !wasJumping {
-                velocityY = 5.4
+                velocityY = 5.6
             }
             wasJumping = jumpPressed
             velocityY -= 14.5 * dt
             position.y += velocityY * dt
-            if position.y < eyeHeight {
-                position.y = eyeHeight
+            if position.y < ground {
+                position.y = ground
                 velocityY = 0
             }
         }
 
-        /// Sceau magique qui se dessine au sol pendant le spawn, puis s'efface.
-        private func drawSeal(encoder: MTLRenderCommandEncoder, device: MTLDevice, base: simd_float4x4) {
+        private struct Uniforms {
+            var mvp: simd_float4x4
+            var lightDir: SIMD4<Float>
+            var fog: SIMD4<Float>
+        }
+
+        private func drawImmediate(encoder: MTLRenderCommandEncoder, device: MTLDevice, vertices: [Float]) {
+            guard let vertexBuffer = device.makeBuffer(bytes: vertices,
+                                                       length: vertices.count * MemoryLayout<Float>.size,
+                                                       options: .storageModeShared) else { return }
+            encoder.setVertexBuffer(vertexBuffer, offset: 0, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: vertices.count / 9)
+        }
+
+        private func drawSeal(encoder: MTLRenderCommandEncoder, device: MTLDevice) {
             let drawProgress = min(spawnTime / 2.8, 1)
             let fade: Float = spawnTime < 4.3 ? 1 : max(0, 1 - (spawnTime - 4.3) / 1.2)
             if fade <= 0 { return }
             let center = SIMD3<Float>(0, 0.03, 6)
-            let glow = SIMD4<Float>(0.95 * fade, 0.42 * fade, 0.10 * fade, 1)
-
-            // Deux anneaux concentriques, dessinés segment par segment
+            let glow = SIMD3<Float>(0.95 * fade, 0.42 * fade, 0.10 * fade)
+            var vertices: [Float] = []
             for (radius, width) in [(Float(2.2), Float(0.09)), (Float(1.75), Float(0.05))] {
                 let segments = 72
                 let visible = Int(Float(segments) * drawProgress)
                 for i in 0..<visible {
-                    let a0 = Float(i) / Float(segments) * 2 * .pi
-                    let mid = a0 + .pi / Float(segments)
+                    let mid = (Float(i) + 0.5) / Float(segments) * 2 * .pi
                     let pos = center + SIMD3(cos(mid) * radius, 0, sin(mid) * radius)
                     let segLen = 2 * .pi * radius / Float(segments) + 0.02
-                    drawBox(encoder: encoder, device: device, center: pos,
-                            size: SIMD3(segLen, 0.03, width), color: glow, base: base, rotationY: -mid)
+                    vertices += Self.boxVertices(center: pos, size: SIMD3(segLen, 0.03, width),
+                                                 color: glow, rotationY: -mid)
                 }
             }
-            // Étoile à cinq branches, tracée après les anneaux
             let starProgress = max(0, min(1, (drawProgress - 0.45) / 0.55))
             if starProgress > 0 {
                 var points: [SIMD3<Float>] = []
@@ -374,50 +488,16 @@ struct GameMetalView: UIViewRepresentable {
                     let steps = 26
                     let visible = Int(Float(steps) * starProgress)
                     for s in 0..<visible {
-                        let k = Float(s) / Float(steps)
-                        let pos = from + (to - from) * k
-                        drawBox(encoder: encoder, device: device, center: pos,
-                                size: SIMD3(0.11, 0.03, 0.11), color: glow, base: base)
+                        let pos = from + (to - from) * (Float(s) / Float(steps))
+                        vertices += Self.boxVertices(center: pos, size: SIMD3(0.11, 0.03, 0.11), color: glow)
                     }
                 }
             }
+            drawImmediate(encoder: encoder, device: device, vertices: vertices)
         }
 
-        private static func smoothstep(_ x: Float) -> Float {
-            let c = max(0, min(1, x))
-            return c * c * (3 - 2 * c)
-        }
-
-        private struct Uniforms {
-            var mvp: simd_float4x4
-            var color: SIMD4<Float>
-            var lightDir: SIMD4<Float>
-        }
-
-        private func drawBox(encoder: MTLRenderCommandEncoder, device: MTLDevice,
-                             center: SIMD3<Float>, size: SIMD3<Float>,
-                             color: SIMD4<Float>, base: simd_float4x4, rotationY: Float = 0) {
-            var vertices = Self.boxVertices(center: center, size: size)
-            if rotationY != 0 {
-                let c = cos(rotationY), s = sin(rotationY)
-                for i in stride(from: 0, to: vertices.count, by: 6) {
-                    let dx = vertices[i] - center.x
-                    let dz = vertices[i + 2] - center.z
-                    vertices[i] = center.x + dx * c + dz * s
-                    vertices[i + 2] = center.z - dx * s + dz * c
-                }
-            }
-            guard let vertexBuffer = device.makeBuffer(bytes: vertices,
-                                                       length: vertices.count * MemoryLayout<Float>.size,
-                                                       options: .storageModeShared) else { return }
-            var uniforms = Uniforms(mvp: base, color: color, lightDir: SIMD4(0.5, 0.9, 0.4, 0))
-            encoder.setVertexBuffer(vertexBuffer, offset: 0, index: 0)
-            encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 1)
-            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 1)
-            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: vertices.count / 6)
-        }
-
-        private static func boxVertices(center: SIMD3<Float>, size: SIMD3<Float>) -> [Float] {
+        private static func boxVertices(center: SIMD3<Float>, size: SIMD3<Float>,
+                                        color: SIMD3<Float>, rotationY: Float = 0) -> [Float] {
             let h = size / 2
             let faces: [(SIMD3<Float>, [SIMD3<Float>])] = [
                 (SIMD3(0, 1, 0), [SIMD3(-1, 1, -1), SIMD3(-1, 1, 1), SIMD3(1, 1, 1), SIMD3(1, 1, -1)]),
@@ -428,10 +508,14 @@ struct GameMetalView: UIViewRepresentable {
                 (SIMD3(-1, 0, 0), [SIMD3(-1, -1, -1), SIMD3(-1, -1, 1), SIMD3(-1, 1, 1), SIMD3(-1, 1, -1)])
             ]
             var out: [Float] = []
+            let c = cos(rotationY), s = sin(rotationY)
             for (normal, corners) in faces {
-                let points = corners.map { center + $0 * h }
+                let points = corners.map { corner -> SIMD3<Float> in
+                    let local = corner * h
+                    return center + SIMD3(local.x * c + local.z * s, local.y, -local.x * s + local.z * c)
+                }
                 for point in [points[0], points[1], points[2], points[0], points[2], points[3]] {
-                    out += [point.x, point.y, point.z, normal.x, normal.y, normal.z]
+                    out += [point.x, point.y, point.z, normal.x, normal.y, normal.z, color.x, color.y, color.z]
                 }
             }
             return out
