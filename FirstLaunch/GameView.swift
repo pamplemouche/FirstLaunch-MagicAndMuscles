@@ -11,13 +11,20 @@ struct GameView: View {
     @State private var lookDelta = SIMD2<Float>(0, 0)
     @State private var lastLookTranslation = CGSize.zero
     @State private var controlsVisible = false
+    @State private var adminOpen = false
+    @State private var deathCounter = 0
+    @State private var teleportCounter = 0
+    @State private var flyMode = false
+    @State private var speedBoost = false
     @State private var eyelid: CGFloat = 0
 
     private let controlSize: CGFloat = 132
 
     var body: some View {
         ZStack {
-            GameMetalView(move: $move, jumpPressed: $jumpPressed, lookDelta: $lookDelta)
+            GameMetalView(move: $move, jumpPressed: $jumpPressed, lookDelta: $lookDelta,
+                          deathCounter: deathCounter, teleportCounter: teleportCounter,
+                          flyMode: flyMode, speedBoost: speedBoost)
                 .ignoresSafeArea()
 
             VStack {
@@ -50,6 +57,39 @@ struct GameView: View {
                 )
                 .ignoresSafeArea()
 
+            if controlsVisible {
+                VStack {
+                    HStack {
+                        Spacer()
+                        Button(adminOpen ? "ADMIN ✕" : "ADMIN") { adminOpen.toggle() }
+                            .font(.system(.caption, design: .monospaced).bold())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .background(Color.black.opacity(0.55))
+                    }
+                    .padding(.horizontal, 16).padding(.top, 44)
+                    if adminOpen {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("MOD MENU — MAÎTRE ABSOLU")
+                                .font(.system(.caption, design: .monospaced).bold())
+                                .foregroundStyle(Color(red: 0.91, green: 0.85, blue: 0.70))
+                            adminButton("Simuler une mort") {
+                                deathCounter += 1
+                                controlsVisible = false
+                                runSpawnSequence()
+                            }
+                            adminButton("Téléporter au spawn") { teleportCounter += 1 }
+                            adminButton(flyMode ? "Vol : ACTIVÉ" : "Vol : désactivé") { flyMode.toggle() }
+                            adminButton(speedBoost ? "Vitesse x3 : ACTIVÉE" : "Vitesse x3 : désactivée") { speedBoost.toggle() }
+                        }
+                        .padding(14)
+                        .background(Color.black.opacity(0.72))
+                        .padding(.horizontal, 16)
+                    }
+                    Spacer()
+                }
+            }
+
             // Paupières : clignements après l'entrée dans le personnage
             VStack(spacing: 0) {
                 Color.black.frame(height: eyelid)
@@ -77,6 +117,18 @@ struct GameView: View {
             .allowsHitTesting(controlsVisible)
         }
         .onAppear { runSpawnSequence() }
+    }
+
+    private func adminButton(_ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.system(.subheadline, design: .monospaced))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 9).padding(.horizontal, 10)
+                .background(Color.white.opacity(0.12))
+        }
+        .buttonStyle(.plain)
     }
 
     /// Sceau (2,8 s) → entrée dans le personnage (1,4 s) → clignements → contrôles.
@@ -168,6 +220,10 @@ struct GameMetalView: UIViewRepresentable {
     @Binding var move: SIMD2<Float>
     @Binding var jumpPressed: Bool
     @Binding var lookDelta: SIMD2<Float>
+    var deathCounter: Int
+    var teleportCounter: Int
+    var flyMode: Bool
+    var speedBoost: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -187,12 +243,22 @@ struct GameMetalView: UIViewRepresentable {
         context.coordinator.move = move
         context.coordinator.jumpPressed = jumpPressed
         context.coordinator.lookDelta = lookDelta
+        context.coordinator.deathCounter = deathCounter
+        context.coordinator.teleportCounter = teleportCounter
+        context.coordinator.flyMode = flyMode
+        context.coordinator.speedBoost = speedBoost
     }
 
     final class Coordinator: NSObject, MTKViewDelegate {
         var move = SIMD2<Float>(0, 0)
         var jumpPressed = false
         var lookDelta = SIMD2<Float>(0, 0)
+        var deathCounter = 0
+        var teleportCounter = 0
+        var flyMode = false
+        var speedBoost = false
+        private var seenDeaths = 0
+        private var seenTeleports = 0
 
         private var queue: MTLCommandQueue?
         private var pipeline: MTLRenderPipelineState?
@@ -421,6 +487,19 @@ struct GameMetalView: UIViewRepresentable {
 
         private func stepPhysics() {
             let dt: Float = 1.0 / 60.0
+            if deathCounter != seenDeaths {
+                seenDeaths = deathCounter
+                position = SIMD3(0, 1.7, 6)
+                velocityY = 0
+                yaw = 0
+                pitch = 0
+                spawnTime = 0
+            }
+            if teleportCounter != seenTeleports {
+                seenTeleports = teleportCounter
+                position = SIMD3(0, Self.height(0, 6) + eyeHeight, 6)
+                velocityY = 0
+            }
             spawnTime += dt
             if spawnTime < 4.3 { return }
             let lookStep = lookDelta - lastLook
@@ -430,11 +509,18 @@ struct GameMetalView: UIViewRepresentable {
 
             let forward = SIMD3<Float>(sin(yaw), 0, -cos(yaw))
             let right = SIMD3<Float>(cos(yaw), 0, sin(yaw))
-            let speed: Float = 7.5
+            let speed: Float = speedBoost ? 22.5 : 7.5
             position += (right * move.x + forward * move.y) * speed * dt
             position.x = max(-worldHalf, min(worldHalf, position.x))
             position.z = max(-worldHalf, min(worldHalf, position.z))
 
+            if flyMode {
+                if jumpPressed { position.y += 9 * dt }
+                let floorY = Self.height(position.x, position.z) + eyeHeight
+                if position.y < floorY { position.y = floorY }
+                velocityY = 0
+                return
+            }
             let ground = Self.height(position.x, position.z) + eyeHeight
             let grounded = position.y <= ground + 0.001
             if jumpPressed && grounded && !wasJumping {
