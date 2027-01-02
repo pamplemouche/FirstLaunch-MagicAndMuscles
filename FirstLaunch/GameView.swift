@@ -209,7 +209,7 @@ struct GameMetalView: UIViewRepresentable {
         private let eyeHeight: Float = 1.7
         private let worldHalf: Float = 3000
         private let chunkSize: Float = 64
-        private let chunkRadius = 4
+        private let chunkRadius = 3
 
         func setup(view: MTKView) {
             guard let device = view.device else { return }
@@ -381,23 +381,29 @@ struct GameMetalView: UIViewRepresentable {
             let centerCx = Int(floor(position.x / chunkSize))
             let centerCz = Int(floor(position.z / chunkSize))
             var needed = Set<String>()
+            var missing: [(Int, Int, Int)] = []
             for dx in -chunkRadius...chunkRadius {
                 for dz in -chunkRadius...chunkRadius {
                     let cx = centerCx + dx, cz = centerCz + dz
                     let key = "\(cx),\(cz)"
                     needed.insert(key)
                     if chunkBuffers[key] == nil {
-                        let vertices = chunkVertices(cx: cx, cz: cz)
-                        if let vertexBuffer = device.makeBuffer(bytes: vertices,
-                                                                length: vertices.count * MemoryLayout<Float>.size,
-                                                                options: .storageModeShared) {
-                            chunkBuffers[key] = (vertexBuffer, vertices.count / 9)
-                        }
+                        missing.append((dx * dx + dz * dz, cx, cz))
                     }
-                    if let chunk = chunkBuffers[key] {
-                        encoder.setVertexBuffer(chunk.buffer, offset: 0, index: 0)
-                        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: chunk.count)
-                    }
+                }
+            }
+            for (_, cx, cz) in missing.sorted(by: { $0.0 < $1.0 }).prefix(3) {
+                let vertices = chunkVertices(cx: cx, cz: cz)
+                if let vertexBuffer = device.makeBuffer(bytes: vertices,
+                                                        length: vertices.count * MemoryLayout<Float>.size,
+                                                        options: .storageModeShared) {
+                    chunkBuffers["\(cx),\(cz)"] = (vertexBuffer, vertices.count / 9)
+                }
+            }
+            for key in needed {
+                if let chunk = chunkBuffers[key] {
+                    encoder.setVertexBuffer(chunk.buffer, offset: 0, index: 0)
+                    encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: chunk.count)
                 }
             }
             chunkBuffers = chunkBuffers.filter { needed.contains($0.key) }
