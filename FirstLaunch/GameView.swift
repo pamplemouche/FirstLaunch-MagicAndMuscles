@@ -275,7 +275,7 @@ struct GameMetalView: UIViewRepresentable {
         private let eyeHeight: Float = 1.7
         private let worldHalf: Float = 3000
         private let chunkSize: Float = 64
-        private let chunkRadius = 3
+        private let chunkRadius = 2
 
         func setup(view: MTKView) {
             guard let device = view.device else { return }
@@ -371,7 +371,7 @@ struct GameMetalView: UIViewRepresentable {
 
         private func chunkVertices(cx: Int, cz: Int) -> [Float] {
             var out: [Float] = []
-            let cells = 32
+            let cells = 20
             let step = chunkSize / Float(cells)
             let originX = Float(cx) * chunkSize
             let originZ = Float(cz) * chunkSize
@@ -396,7 +396,7 @@ struct GameMetalView: UIViewRepresentable {
                 }
             }
             // Arbres et rochers déterministes du chunk
-            for n in 0..<26 {
+            for n in 0..<14 {
                 let rx = originX + Self.hash(cx * 131 + n, cz * 17) * chunkSize
                 let rz = originZ + Self.hash(cx * 17, cz * 131 + n) * chunkSize
                 let h = Self.height(rx, rz)
@@ -458,7 +458,7 @@ struct GameMetalView: UIViewRepresentable {
                     }
                 }
             }
-            for (_, cx, cz) in missing.sorted(by: { $0.0 < $1.0 }).prefix(3) {
+            for (_, cx, cz) in missing.sorted(by: { $0.0 < $1.0 }).prefix(2) {
                 let vertices = chunkVertices(cx: cx, cz: cz)
                 if let vertexBuffer = device.makeBuffer(bytes: vertices,
                                                         length: vertices.count * MemoryLayout<Float>.size,
