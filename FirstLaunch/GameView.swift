@@ -271,7 +271,7 @@ struct GameMetalView: PlatformRepresentable {
     private func makeMetalView(context: Context) -> MTKView {
         let view = MTKView()
         view.device = MTLCreateSystemDefaultDevice()
-        view.clearColor = MTLClearColor(red: 0.55, green: 0.72, blue: 0.90, alpha: 1)
+        view.clearColor = MTLClearColor(red: 0.92, green: 0.72, blue: 0.55, alpha: 1)
         view.colorPixelFormat = .bgra8Unorm
         view.depthStencilPixelFormat = .depth32Float
         view.preferredFramesPerSecond = 60
@@ -366,7 +366,16 @@ struct GameMetalView: PlatformRepresentable {
                 float3 ambient = mix(float3(0.32, 0.30, 0.26), float3(0.45, 0.55, 0.70), n.y * 0.5 + 0.5);
                 float3 col = in.color * (ambient + diff * float3(1.05, 0.98, 0.88));
                 float grain = fract(sin(dot(floor(in.worldPos.xz * 2.0), float2(12.9898, 78.233))) * 43758.5453);
-                col *= 0.94 + grain * 0.12;
+                col *= 0.90 + grain * 0.20;
+                // Roughness : éclat spéculaire variable, zones humides brillantes
+                float3 halfVec2 = normalize(viewDir + sunDir);
+                float rough = 0.35 + grain * 0.6;
+                col += pow(max(dot(n, halfVec2), 0.0), mix(90.0, 8.0, rough)) * (1.0 - rough) * 0.35;
+                // Translucency : feuillage traversé par le soleil couchant
+                if (in.color.g > in.color.r + 0.12 && in.worldPos.y > 2.0) {
+                    float back = pow(max(dot(viewDir, -sunDir), 0.0), 3.0);
+                    col += back * float3(0.45, 0.55, 0.15);
+                }
                 // Eau : vagues animées, reflet du ciel en fresnel, éclat du soleil
                 if (in.worldPos.y < 0.05 && in.color.b > in.color.r + 0.15) {
                     float t = u.fog.w;
@@ -377,16 +386,19 @@ struct GameMetalView: PlatformRepresentable {
                         cos(p.y * 0.10 - t * 0.9) * 0.05 + cos((p.y - p.x) * 0.38 + t * 1.5) * 0.025));
                     float fresnel = pow(1.0 - max(dot(viewDir, wn), 0.0), 3.0);
                     float3 deep = float3(0.05, 0.22, 0.42);
-                    float3 skyRef = float3(0.55, 0.72, 0.92);
-                    col = mix(deep, skyRef, 0.25 + fresnel * 0.65);
+                    float3 skyRef = float3(0.95, 0.70, 0.50);
+                    col = mix(mix(deep, float3(0.55, 0.50, 0.36), 0.35), skyRef, 0.25 + fresnel * 0.65);
                     float3 halfVec = normalize(viewDir + sunDir);
                     float glint = pow(max(dot(wn, halfVec), 0.0), 240.0);
                     col += glint * float3(1.0, 0.95, 0.85) * 1.4;
                 }
                 float fogK = clamp((in.depth - u.fog.x) / (u.fog.y - u.fog.x), 0.0, 1.0);
-                col = mix(col, u.fog.z == 0.0 ? col : float3(0.62, 0.76, 0.92), fogK * 0.85);
-                // Tonemapping doux
+                col = mix(col, u.fog.z == 0.0 ? col : float3(0.92, 0.72, 0.55), fogK * 0.85);
+                // Grading cinéma : chauds relevés, bleus profonds, contraste doux
                 col = col / (col + 0.55) * 1.55;
+                col = mix(col, col * float3(1.08, 0.98, 0.88), 0.55);
+                float luma = dot(col, float3(0.299, 0.587, 0.114));
+                col = mix(float3(luma), col, 1.12);
                 return float4(col, 1.0);
             }
             """
@@ -435,6 +447,7 @@ struct GameMetalView: PlatformRepresentable {
             h += noise(x / 160, z / 160) * 34
             h += noise(x / 55, z / 55) * 9
             h += noise(x / 16, z / 16) * 1.6
+            h += noise(x / 5, z / 5) * 0.35
             h -= 46
             // Plaine d'accueil aplanie autour du spawn et du sceau
             let distSpawn = sqrt(x * x + (z - 6) * (z - 6))
@@ -474,7 +487,7 @@ struct GameMetalView: PlatformRepresentable {
             #if os(macOS)
             let cells = 24
             #else
-            let cells = 16
+            let cells = 24
             #endif
             let step = chunkSize / Float(cells)
             let originX = Float(cx) * chunkSize
@@ -567,7 +580,7 @@ struct GameMetalView: PlatformRepresentable {
             }
             let camera = Self.rotationX(camPitch) * Self.rotationY(yaw) * Self.translation(-camPosition.x, -camPosition.y, -camPosition.z)
             let base = projection * camera
-            var uniforms = Uniforms(mvp: base, lightDir: SIMD4(0.5, 0.9, 0.4, 0), fog: SIMD4(180, 520, 1, time), camPos: SIMD4(position.x, position.y, position.z, 0))
+            var uniforms = Uniforms(mvp: base, lightDir: SIMD4(0.65, 0.38, 0.35, 0), fog: SIMD4(180, 520, 1, time), camPos: SIMD4(position.x, position.y, position.z, 0))
             encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 1)
             encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 1)
 
